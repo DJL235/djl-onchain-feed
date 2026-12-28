@@ -1,0 +1,47 @@
+name: Update BTC On-Chain JSON
+on:
+  schedule:
+    - cron: '0 * * * *' # Every hour (UTC)
+  workflow_dispatch:      # Lets you trigger a manual run anytime
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch BTC Realized & Balanced Price
+        run: |
+          node -e '
+          const fs = require("fs");
+          (async () => {
+            const url = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&metrics=CapRealUSD,SplyCur,PriceUSD&frequency=1d&page_size=2";
+            const res = await fetch(url);
+            if (!res.ok) throw new Error("CoinMetrics HTTP " + res.status);
+            const json = await res.json();
+            const row = json.data[json.data.length - 1];
+            const realizedPrice = Number(row.CapRealUSD) / Number(row.SplyCur);
+            const balancedPrice = fs.existsSync("onchain.json")
+              ? JSON.parse(fs.readFileSync("onchain.json", "utf8")).balancedPrice
+              : 38940;
+
+            const out = {
+              realizedPrice: Math.round(realizedPrice),
+              balancedPrice: Math.round(balancedPrice),
+              spotRef: Math.round(Number(row.PriceUSD)),
+              source: "CoinMetrics Community API",
+              updatedAt: new Date().toISOString()
+            };
+            fs.writeFileSync("onchain.json", JSON.stringify(out, null, 2));
+          })();
+          '
+
+      - name: Commit & Push if Changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add onchain.json
+          git diff --cached --quiet || (git commit -m "Hourly on-chain update" && git push)
